@@ -1,0 +1,98 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  CANDIDATE
+}
+
+enum SlotStatus {
+  OPEN
+  BOOKED
+  CANCELLED
+}
+
+enum BookingStatus {
+  CONFIRMED
+  CANCELLED
+}
+
+enum WaitlistStatus {
+  WAITING
+  ALLOCATED
+  CANCELLED
+}
+
+model User {
+  id           String          @id @default(uuid())
+  email        String          @unique
+  name         String
+  passwordHash String          @map("password_hash")
+  role         UserRole        @default(CANDIDATE)
+  createdAt    DateTime        @default(now()) @map("created_at")
+  updatedAt    DateTime        @updatedAt @map("updated_at")
+
+  createdSlots    InterviewSlot[] @relation("AdminCreatedSlots")
+  bookings        Booking[]
+  waitlistEntries WaitlistEntry[]
+
+  @@map("users")
+}
+
+model InterviewSlot {
+  id          String     @id @default(uuid())
+  title       String
+  description String?
+  startTime   DateTime   @map("start_time")
+  endTime     DateTime   @map("end_time")
+  status      SlotStatus @default(OPEN)
+  createdById String     @map("created_by_id")
+  createdAt   DateTime   @default(now()) @map("created_at")
+  updatedAt   DateTime   @updatedAt @map("updated_at")
+
+  createdBy       User            @relation("AdminCreatedSlots", fields: [createdById], references: [id], onDelete: Restrict)
+  bookings        Booking[]
+  waitlistEntries WaitlistEntry[]
+
+  @@index([startTime, endTime])
+  @@index([status])
+  @@map("interview_slots")
+}
+
+model Booking {
+  id          String        @id @default(uuid())
+  slotId      String        @map("slot_id")
+  candidateId String        @map("candidate_id")
+  status      BookingStatus @default(CONFIRMED)
+  createdAt   DateTime      @default(now()) @map("created_at")
+  cancelledAt DateTime?     @map("cancelled_at")
+
+  slot      InterviewSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  candidate User          @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+
+  @@index([slotId, status])
+  @@index([candidateId, status])
+  @@map("bookings")
+}
+
+model WaitlistEntry {
+  id          String         @id @default(uuid())
+  slotId      String         @map("slot_id")
+  candidateId String         @map("candidate_id")
+  status      WaitlistStatus @default(WAITING)
+  createdAt   DateTime       @default(now()) @map("created_at")
+  allocatedAt DateTime?      @map("allocated_at")
+
+  slot      InterviewSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  candidate User          @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+
+  @@unique([slotId, candidateId])
+  @@index([slotId, status, createdAt])
+  @@map("waitlist_entries")
+}
