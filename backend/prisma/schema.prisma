@@ -13,86 +13,135 @@ enum UserRole {
 }
 
 enum SlotStatus {
-  OPEN
-  BOOKED
+  AVAILABLE
   CANCELLED
+  COMPLETED
 }
 
 enum BookingStatus {
-  CONFIRMED
+  ACTIVE
   CANCELLED
+  COMPLETED
 }
 
 enum WaitlistStatus {
   WAITING
-  ALLOCATED
-  CANCELLED
+  ASSIGNED
+  EXPIRED
+}
+
+enum OutboxEventStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
 }
 
 model User {
-  id           String          @id @default(uuid())
-  email        String          @unique
+  id           String   @id @default(uuid()) @db.Uuid
   name         String
-  passwordHash String          @map("password_hash")
-  role         UserRole        @default(CANDIDATE)
-  createdAt    DateTime        @default(now()) @map("created_at")
-  updatedAt    DateTime        @updatedAt @map("updated_at")
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  role         UserRole @default(CANDIDATE)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  createdSlots    InterviewSlot[] @relation("AdminCreatedSlots")
-  bookings        Booking[]
-  waitlistEntries WaitlistEntry[]
+  bookings            Booking[]
+  waitlistEntries     WaitlistEntry[]
+  passwordResetTokens PasswordResetToken[]
 
   @@map("users")
 }
 
-model InterviewSlot {
-  id          String     @id @default(uuid())
-  title       String
-  description String?
-  startTime   DateTime   @map("start_time")
-  endTime     DateTime   @map("end_time")
-  status      SlotStatus @default(OPEN)
-  createdById String     @map("created_by_id")
-  createdAt   DateTime   @default(now()) @map("created_at")
-  updatedAt   DateTime   @updatedAt @map("updated_at")
+model Interviewer {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  email     String   @unique
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  createdBy       User            @relation("AdminCreatedSlots", fields: [createdById], references: [id], onDelete: Restrict)
+  slots InterviewSlot[]
+
+  @@map("interviewers")
+}
+
+model InterviewSlot {
+  id            String     @id @default(uuid()) @db.Uuid
+  interviewerId String     @map("interviewer_id") @db.Uuid
+  startTime     DateTime   @map("start_time") @db.Timestamptz(6)
+  endTime       DateTime   @map("end_time") @db.Timestamptz(6)
+  status        SlotStatus @default(AVAILABLE)
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  interviewer     Interviewer     @relation(fields: [interviewerId], references: [id], onDelete: Restrict)
   bookings        Booking[]
   waitlistEntries WaitlistEntry[]
 
-  @@index([startTime, endTime])
-  @@index([status])
+  @@index([interviewerId, startTime, endTime])
+  @@index([status, startTime])
   @@map("interview_slots")
 }
 
 model Booking {
-  id          String        @id @default(uuid())
-  slotId      String        @map("slot_id")
-  candidateId String        @map("candidate_id")
-  status      BookingStatus @default(CONFIRMED)
-  createdAt   DateTime      @default(now()) @map("created_at")
-  cancelledAt DateTime?     @map("cancelled_at")
+  id          String        @id @default(uuid()) @db.Uuid
+  candidateId String        @map("candidate_id") @db.Uuid
+  slotId      String        @map("slot_id") @db.Uuid
+  status      BookingStatus @default(ACTIVE)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  slot      InterviewSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
-  candidate User          @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  candidate User          @relation(fields: [candidateId], references: [id], onDelete: Restrict)
+  slot      InterviewSlot @relation(fields: [slotId], references: [id], onDelete: Restrict)
 
-  @@index([slotId, status])
   @@index([candidateId, status])
+  @@index([slotId, status])
   @@map("bookings")
 }
 
 model WaitlistEntry {
-  id          String         @id @default(uuid())
-  slotId      String         @map("slot_id")
-  candidateId String         @map("candidate_id")
+  id          String         @id @default(uuid()) @db.Uuid
+  candidateId String         @map("candidate_id") @db.Uuid
+  slotId      String         @map("slot_id") @db.Uuid
   status      WaitlistStatus @default(WAITING)
-  createdAt   DateTime       @default(now()) @map("created_at")
-  allocatedAt DateTime?      @map("allocated_at")
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  assignedAt  DateTime?      @map("assigned_at") @db.Timestamptz(6)
 
-  slot      InterviewSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
   candidate User          @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  slot      InterviewSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
 
-  @@unique([slotId, candidateId])
   @@index([slotId, status, createdAt])
+  @@index([candidateId, status])
   @@map("waitlist_entries")
+}
+
+model OutboxEvent {
+  id             String            @id @default(uuid()) @db.Uuid
+  eventType      String            @map("event_type")
+  aggregateId    String            @map("aggregate_id") @db.Uuid
+  idempotencyKey String            @unique @map("idempotency_key")
+  payload        Json
+  status         OutboxEventStatus @default(PENDING)
+  retryCount     Int               @default(0) @map("retry_count")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  processedAt    DateTime?         @map("processed_at") @db.Timestamptz(6)
+  lockedAt       DateTime?         @map("locked_at") @db.Timestamptz(6)
+  lastError      String?           @map("last_error")
+
+  @@index([status, createdAt])
+  @@index([eventType, aggregateId])
+  @@map("outbox_events")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("password_reset_tokens")
 }
